@@ -4,7 +4,7 @@ Runs [askback](https://github.com/Raj-Purohith-Arjun/askback) in a workflow and 
 its exit code.
 
 ```yaml
-- uses: Raj-Purohith-Arjun/askback-action@v1
+- uses: Raj-Purohith-Arjun/askback-action@v2
   with:
     config: askback.yaml
 ```
@@ -41,9 +41,9 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `upload-sarif` | `false` | Needs `security-events: write`; fails on a pull request from a fork. |
 | `pr-comment` | `false` | A new comment on each run. Needs `pull-requests: write`; fails on a fork. |
 | `github-token` | `github.token` | For the comment. |
-| `working-directory` | `.` | Relative paths in the config are read from here. |
+| `working-directory` | `.` | Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder. |
 | `python-version` | `3.12` | For askback only; the job's Python is unchanged. |
-| `askback-package` | `askback[http]==0.2.2` | What pip installs. |
+| `askback-package` | `askback[http]==0.4.1` | What pip installs. |
 
 `ci` redaction does **not** promise that a reply excerpt is free of internal content, and the log of
 a public repository is public. Where the answer itself is sensitive, use `metrics_only`.
@@ -54,7 +54,7 @@ a public repository is public. Where the answer itself is sensitive, use `metric
 the runner's temporary directory). To keep the reports:
 
 ```yaml
-- uses: Raj-Purohith-Arjun/askback-action@v1
+- uses: Raj-Purohith-Arjun/askback-action@v2
   id: askback
   with:
     config: askback.yaml
@@ -67,10 +67,31 @@ the runner's temporary directory). To keep the reports:
 
 ## Which askback
 
-The default is askback 0.2.2 from PyPI. Do not go back to 0.1.0: checks in it passed without their
+The default is askback 0.4.1 from PyPI. Do not go back to 0.1.0: checks in it passed without their
 input. askback's dependencies are resolved at run time and are not pinned.
 
 Linux runners are what CI tests.
+
+## Upgrading from v1
+
+`@v2` installs askback 0.4.1, where `@v1` installed 0.2.2. Three changes in askback can change
+what a workflow sees; `@v1` is untouched and keeps installing 0.2.2.
+
+1. **Paths inside the config start at the config's folder**, not at `working-directory`. A config
+   that is not in the project's root, with paths written from the root, needs them rewritten from
+   its own folder, often with `../`. A suite that is not found is exit 3.
+2. **A pass rate below the required rate with no failed case is exit 3, not 1.** If every case
+   that missed was an error or unmeasured, askback reports "not judged" instead of a failure of
+   the agent. One failed case keeps it exit 1.
+3. **The report's `summary.failed` counts only failures.** Errored and unmeasured cases are counted
+   separately (`errors`, `unmeasured`). A script reading `failed` as "did not pass" should use
+   `total - passed`. The action itself does not read `failed`.
+
+Two more breaking changes in askback 0.3.0 can reach a workflow; both are in its CHANGELOG. A
+`response_mapping` now reads only the keys the config declares, and `response_mapping.text` is
+required for the `http` and `socketio` adapters (exit 3 without it). And an undeclared
+`side_effecting_tools` leaves that check unmeasured instead of failing it, so a run that was red
+only on it can now exit 0; `fail-on-unmeasured: "true"` keeps it red.
 
 ## Releasing
 

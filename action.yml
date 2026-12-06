@@ -7,7 +7,7 @@ branding:
 
 inputs:
   config:
-    description: Your askback config, relative to working-directory. Required.
+    description: Your askback config, relative to working-directory. Required. Paths inside it start at its own folder.
     required: true
   suites:
     description: Suites to run, separated by commas, spaces or newlines. Empty runs what the config selects.
@@ -42,7 +42,7 @@ inputs:
     description: Token the pull request comment is posted with.
     default: ${{ github.token }}
   working-directory:
-    description: Where askback runs. Relative paths in the config are read from here.
+    description: Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder.
     default: .
   python-version:
     description: Python askback runs on (3.11 or later). The job's own Python is not changed.
@@ -50,8 +50,8 @@ inputs:
   askback-package:
     description: >-
       What pip installs, from PyPI. Add the extra your adapter needs here, for example
-      `askback[socketio]==0.2.2`.
-    default: "askback[http]==0.2.2"
+      `askback[socketio]==0.4.1`.
+    default: "askback[http]==0.4.1"
 
 outputs:
   exit-code:
