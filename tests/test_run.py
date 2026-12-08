@@ -34,7 +34,13 @@ sys.exit(int(os.environ["FAKE_EXIT"]))
 """
 
 
-def report(checks: int = 2, unmeasured: int = 0, incomplete: bool = False) -> str:
+def report(
+    checks: int = 2, unmeasured: int = 0, incomplete: bool = False, skipped_checks: int | None = None
+) -> str:
+    """A report shaped as askback writes it: every result carries `skipped` as a boolean."""
+    results = [{"skipped": False, "checks": [{}] * checks}]
+    if skipped_checks is not None:
+        results.append({"skipped": True, "checks": [{}] * skipped_checks})
     data = {
         "summary": {
             "total": 4,
@@ -43,7 +49,7 @@ def report(checks: int = 2, unmeasured: int = 0, incomplete: bool = False) -> st
             "critical_failures": 1,
             "unmeasured_checks": unmeasured,
         },
-        "cases": [{"results": [{"checks": [{}] * checks}]}],
+        "cases": [{"results": results}],
     }
     if incomplete:
         data["incomplete"] = {"reason": "budget"}
@@ -124,6 +130,31 @@ class Run(unittest.TestCase):
         _, _, summary, log = self.go(0, body=report(checks=0))
         self.assertIn("This run measured nothing", summary)
         self.assertIn("::warning title=askback: not measured", log)
+
+    def test_checks_inside_a_skipped_result_did_not_run(self) -> None:
+        code, _, summary, _ = self.go(0, body=report(checks=2, skipped_checks=3))
+        self.assertEqual(code, 0)
+        self.assertIn("| Checks that ran | 2 |", summary)
+
+    def test_a_run_whose_every_result_was_skipped_measured_nothing(self) -> None:
+        code, _, summary, log = self.go(0, body=report(checks=0, skipped_checks=3))
+        self.assertEqual(code, 0)
+        self.assertIn("This run measured nothing", summary)
+        self.assertIn("| Checks that ran | 0 |", summary)
+        self.assertIn("::warning title=askback: not measured", log)
+
+    def test_a_result_without_its_skipped_flag_is_not_read_as_run(self) -> None:
+        for flag in (None, "false", 0):
+            with self.subTest(flag):
+                data = json.loads(report())
+                result = data["cases"][0]["results"][0]
+                if flag is None:
+                    del result["skipped"]
+                else:
+                    result["skipped"] = flag
+                code, outputs, summary, _ = self.go(0, body=json.dumps(data))
+                self.assertEqual((code, outputs["pass-rate"]), (3, ""))
+                self.assertIn("nothing is known to have been measured", summary)
 
     def test_an_incomplete_run_has_no_pass_rate(self) -> None:
         self.assertEqual(self.go(3, body=report(incomplete=True))[1]["pass-rate"], "")

@@ -109,13 +109,27 @@ def read_counts(path: Path) -> dict[str, object] | None:
             "unmeasured_samples": sum(
                 1 for c in cases for s in c.get("samples", []) if s.get("unmeasured")
             ),
-            "checks_run": sum(len(r["checks"]) for c in cases for r in c["results"]),
+            "checks_run": sum(
+                len(r["checks"]) for c in cases for r in c["results"] if not _skipped(r)
+            ),
             "incomplete": bool(data.get("incomplete")),
             "selection": data.get("selection") or {},
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"::error::Cannot read the report ({type(exc).__name__}: {exc}).")
         return None
+
+
+def _skipped(result: Mapping[str, object]) -> bool:
+    """Whether askback skipped this result: its checks are listed, but none of them ran.
+
+    askback writes `skipped` on every result, as a boolean. A missing or other value is a
+    report this cannot read, never "not skipped": that default would count checks as run.
+    """
+    value = result["skipped"]
+    if not isinstance(value, bool):
+        raise TypeError(f"a result's skipped is {type(value).__name__}, not a boolean")
+    return value
 
 
 def render_summary(code: int, counts: Mapping[str, object] | None, notes: list[str]) -> str:
