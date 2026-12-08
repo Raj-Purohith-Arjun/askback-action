@@ -43,7 +43,7 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `github-token` | `github.token` | For the comment. |
 | `working-directory` | `.` | Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder. |
 | `python-version` | `3.12` | For askback only; the job's Python is unchanged. |
-| `askback-package` | `askback[http]==0.4.1` | What pip installs. |
+| `askback-package` | `askback[http]==0.5.0` | What pip installs. |
 
 `ci` redaction does **not** promise that a reply excerpt is free of internal content, and the log of
 a public repository is public. Where the answer itself is sensitive, use `metrics_only`.
@@ -67,15 +67,15 @@ the runner's temporary directory). To keep the reports:
 
 ## Which askback
 
-The default is askback 0.4.1 from PyPI. Do not go back to 0.1.0: checks in it passed without their
+The default is askback 0.5.0 from PyPI. Do not go back to 0.1.0: checks in it passed without their
 input. askback's dependencies are resolved at run time and are not pinned.
 
 Linux runners are what CI tests.
 
 ## Upgrading from v1
 
-`@v2` installs askback 0.4.1, where `@v1` installed 0.2.2. Three changes in askback can change
-what a workflow sees; `@v1` is untouched and keeps installing 0.2.2.
+`@v2` installs askback 0.5.0 (0.4.1 before v2.1.0), where `@v1` installed 0.2.2. Three changes in
+askback can change what a workflow sees; `@v1` is untouched and keeps installing 0.2.2.
 
 1. **Paths inside the config start at the config's folder**, not at `working-directory`. A config
    that is not in the project's root, with paths written from the root, needs them rewritten from
@@ -92,6 +92,16 @@ Two more breaking changes in askback 0.3.0 can reach a workflow; both are in its
 required for the `http` and `socketio` adapters (exit 3 without it). And an undeclared
 `side_effecting_tools` leaves that check unmeasured instead of failing it, so a run that was red
 only on it can now exit 0; `fail-on-unmeasured: "true"` keeps it red.
+
+## Changes
+
+### v2.1.0
+
+Installs askback 0.5.0, where v2.0.x installed 0.4.1. The Action's inputs, outputs and exit codes
+are unchanged. Verdicts can move: askback 0.5.0 changes what some checks read, so the same agent
+can pass or fail differently, and a run's exit code can change with them. What changed and in
+which direction is in the Changed section of askback's
+[CHANGELOG](https://github.com/Raj-Purohith-Arjun/askback/blob/main/CHANGELOG.md).
 
 ## Releasing
 
