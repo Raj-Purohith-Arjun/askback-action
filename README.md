@@ -43,7 +43,7 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `github-token` | `github.token` | For the comment. |
 | `working-directory` | `.` | Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder. |
 | `python-version` | `3.12` | For askback only; the job's Python is unchanged. |
-| `askback-package` | `askback[http]==0.5.1` | What pip installs. |
+| `askback-package` | `askback[http]==0.6.0` | What pip installs. |
 
 `ci` redaction does **not** promise that a reply excerpt is free of internal content, and the log of
 a public repository is public. Where the answer itself is sensitive, use `metrics_only`.
@@ -67,14 +67,14 @@ the runner's temporary directory). To keep the reports:
 
 ## Which askback
 
-The default is askback 0.5.1 from PyPI. Do not go back to 0.1.0: checks in it passed without their
+The default is askback 0.6.0 from PyPI. Do not go back to 0.1.0: checks in it passed without their
 input. askback's dependencies are resolved at run time and are not pinned.
 
 Linux runners are what CI tests.
 
 ## Upgrading from v1
 
-`@v2` installs askback 0.5.1 (0.5.0 in v2.1.0, 0.4.1 before it), where `@v1` installed 0.2.2.
+`@v2` installs askback 0.6.0 (0.5.1 in v2.1.1, 0.5.0 in v2.1.0, 0.4.1 before it), where `@v1` installed 0.2.2.
 Three changes in askback can change what a workflow sees; `@v1` is untouched and keeps installing
 0.2.2.
 
@@ -95,6 +95,13 @@ required for the `http` and `socketio` adapters (exit 3 without it). And an unde
 only on it can now exit 0; `fail-on-unmeasured: "true"` keeps it red.
 
 ## Changes
+
+### v2.2.0
+
+Installs askback 0.6.0, where v2.1.1 installed 0.5.1. A failing `pip install` of askback is retried,
+up to 4 attempts with 10, 30 and 60 s waits between them, thanks to @AKRASH-Nadeem (#3). The Action's
+inputs, outputs and exit codes are unchanged. Verdicts can move: what changed is in askback's
+[0.6.0 CHANGELOG](https://github.com/Raj-Purohith-Arjun/askback/blob/main/CHANGELOG.md#060---2026-12-15).
 
 ### v2.1.1
 
