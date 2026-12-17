@@ -17,6 +17,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from fake_github import FakeGitHub  # tests/, on the path when unittest discovers it
+
 import run as action  # found through the path above
 
 FAKE = """
@@ -287,6 +289,59 @@ class Install(unittest.TestCase):
             output = log.getvalue()
             for attempt in range(1, 5):
                 self.assertIn(f"attempt {attempt}/4 failed", output)
+
+
+class Comment(unittest.TestCase):
+    """The comment step against a local fake of GitHub's comments API."""
+
+    def post(
+        self, api: FakeGitHub, pull: dict[str, object] | None = None, body: str = "the counts\n",
+        **env: str,
+    ) -> tuple[int, str, str]:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        work = Path(temp.name)
+        event = {} if pull is None else {"pull_request": pull}
+        (work / "event.json").write_text(json.dumps(event), encoding="utf-8")
+        (work / "comment.md").write_text(body, encoding="utf-8")
+        (work / "summary").write_text("", encoding="utf-8")
+        values = {
+            "GITHUB_API_URL": api.url,
+            "GITHUB_EVENT_PATH": str(work / "event.json"),
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_STEP_SUMMARY": str(work / "summary"),
+            "COMMENT_PATH": str(work / "comment.md"),
+            "INPUT_GITHUB_TOKEN": "t0ken",
+            **env,
+        }
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            code = action.post_comment(values)
+        return code, log.getvalue(), (work / "summary").read_text("utf-8")
+
+    def test_a_comment_is_created_on_the_pull_request(self) -> None:
+        with FakeGitHub() as api:
+            code, _, _ = self.post(api, {"number": 7})
+        self.assertEqual(code, 0)
+        [create] = api.state.writes()
+        self.assertEqual((create.method, create.path), ("POST", "/repos/owner/repo/issues/7/comments"))
+        self.assertEqual(create.authorization, "Bearer t0ken")
+        self.assertEqual(create.body, {"body": "the counts\n"})
+
+    def test_not_a_pull_request_posts_nothing(self) -> None:
+        with FakeGitHub() as api:
+            code, log, _ = self.post(api, None)
+        self.assertEqual(code, 0)
+        self.assertEqual(api.state.requests, [])
+        self.assertIn("not for a pull request", log)
+
+    def test_a_refused_post_is_reported(self) -> None:
+        with FakeGitHub() as api:
+            api.state.write_status = 403
+            code, log, _ = self.post(api, {"number": 7})
+        self.assertEqual(code, 3)
+        self.assertEqual(len(api.state.writes()), 1)
+        self.assertIn("::error title=askback::Could not comment", log)
 
 
 if __name__ == "__main__":

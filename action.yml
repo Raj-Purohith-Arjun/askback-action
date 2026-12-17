@@ -107,7 +107,7 @@ runs:
       shell: bash
       env:
         COMMENT_PATH: ${{ steps.run.outputs.comment-path }}
-        GH_TOKEN: ${{ inputs.github-token }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         PYTHON: ${{ steps.python.outputs.python-path }}
         ACTION_DIR: ${{ github.action_path }}
       run: '"$PYTHON" -I "$ACTION_DIR/run.py" comment'

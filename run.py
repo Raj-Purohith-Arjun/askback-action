@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -301,6 +303,44 @@ def _escape(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+class ApiError(Exception):
+    """A GitHub API request that did not succeed: `status` is its HTTP status, 0 if none came back."""
+
+    def __init__(self, method: str, status: int, reason: str) -> None:
+        super().__init__(f"{method} answered {status}: {reason}" if status else f"{method} failed: {reason}")
+        self.method, self.status = method, status
+
+
+def api(env: Mapping[str, str], method: str, url: str, payload: object = None) -> tuple[object, str]:
+    """One GitHub REST request: the decoded answer, and its `Link` header ("" if none).
+
+    `url` is absolute or a path under `GITHUB_API_URL`, which is set on GitHub's runners and on
+    GitHub Enterprise Server's.
+    """
+    if not url.startswith(("http://", "https://")):
+        url = f"{env.get('GITHUB_API_URL') or 'https://api.github.com'}/{url}"
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(url, data=data, method=method)
+    request.add_header("Accept", "application/vnd.github+json")
+    request.add_header("X-GitHub-Api-Version", "2022-11-28")
+    request.add_header("User-Agent", "askback-action")
+    request.add_header("Authorization", f"Bearer {env['INPUT_GITHUB_TOKEN']}")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            raw = answer.read()
+            link = answer.headers.get("Link", "")
+    except urllib.error.HTTPError as exc:
+        raise ApiError(method, exc.code, str(exc.reason)) from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise ApiError(method, 0, f"{type(exc).__name__}: {exc}") from exc
+    try:
+        return (json.loads(raw) if raw else None), link
+    except ValueError as exc:
+        raise ApiError(method, 0, f"the answer is not JSON ({exc})") from exc
+
+
 def post_comment(env: Mapping[str, str]) -> int:
     """Comment on the pull request this run belongs to. Asked for and failed is a failed step."""
     try:
@@ -310,15 +350,14 @@ def post_comment(env: Mapping[str, str]) -> int:
             print("::notice title=askback::pr-comment is on, but this run is not for a pull request.")
             return 0
         endpoint = f"repos/{env['GITHUB_REPOSITORY']}/issues/{int(pull['number'])}/comments"
-        done = subprocess.run(
-            ["gh", "api", endpoint, "--silent", "-F", f"body=@{env['COMMENT_PATH']}"],
-            check=False,
-        )
+        body = Path(env["COMMENT_PATH"]).read_text(encoding="utf-8")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"::error title=askback::Could not comment ({type(exc).__name__}: {_escape(str(exc))}).")
         return EXIT_ERROR
-    if done.returncode != 0:
-        print("::error title=askback::Could not comment. The job needs `pull-requests: write`.")
+    try:
+        api(env, "POST", endpoint, {"body": body})
+    except ApiError as exc:
+        print(f"::error title=askback::Could not comment ({_escape(str(exc))}). The job needs `pull-requests: write`.")
         return EXIT_ERROR
     return 0
 
