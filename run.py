@@ -9,6 +9,7 @@ Standard library only.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,12 @@ STEM = "askback"
 _MAX_GATE_TEXT = 100_000
 _MAX_COMMENT = 60_000
 INSTALL_WAITS = (10, 30, 60)
+#: The pull request comment's first line. Only a comment that starts with it is ever edited.
+MARKER = "<!-- askback-action:comment key={key} run={run} -->"
+_MARKER = re.compile(r"<!-- askback-action:comment key=([A-Za-z0-9._-]+) run=(\d+) -->")
+_KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")
+#: The login `github.token` posts as.
+ACTIONS_BOT = "github-actions[bot]"
 
 
 class InputError(Exception):
@@ -244,6 +251,8 @@ def run(env: Mapping[str, str], executable: list[str] | None = None) -> int:
         if not cwd.is_dir():
             raise InputError(f"working-directory {cwd.name!r} is not a directory.")
         comment = flag(env, "INPUT_PR_COMMENT")
+        if comment:
+            comment_key(env)
         child = {**env, "CI": "true", "PYTHONUTF8": "1"}
         command = executable or [str(install(env.get("INPUT_PACKAGE", "").strip(), work, child))]
         code, output = stream([*command, *args], cwd, child)
@@ -341,24 +350,139 @@ def api(env: Mapping[str, str], method: str, url: str, payload: object = None) -
         raise ApiError(method, 0, f"the answer is not JSON ({exc})") from exc
 
 
+def comment_key(env: Mapping[str, str]) -> str:
+    """Which comment this step owns: `comment-key`, or a hash of what tells two steps apart.
+
+    The default separates two askback steps in one workflow, by job, working directory and config.
+    A matrix runs one step several times with the same inputs, so it has to set the key itself.
+    """
+    if key := env.get("INPUT_COMMENT_KEY", "").strip():
+        if not _KEY.fullmatch(key):
+            raise InputError(f"comment-key must be 1 to 64 letters, digits, '.', '_' or '-'; got {key!r}.")
+        return key
+    parts = (
+        env.get("GITHUB_WORKFLOW", ""),
+        env.get("GITHUB_JOB", ""),
+        env.get("INPUT_WORKING_DIRECTORY", "").strip() or ".",
+        env.get("INPUT_CONFIG", "").strip(),
+    )
+    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def token_login(env: Mapping[str, str]) -> str:
+    """The login the token posts as: the comments this step may edit are that login's.
+
+    `github.token` posts as the Actions bot, and cannot ask `GET /user` who it is.
+    """
+    default = env.get("GITHUB_DEFAULT_TOKEN", "")
+    if default and env["INPUT_GITHUB_TOKEN"] == default:
+        return ACTIONS_BOT
+    user, _ = api(env, "GET", "user")
+    login = user.get("login") if isinstance(user, dict) else None
+    if not isinstance(login, str) or not login:
+        raise ApiError("GET /user", 0, "the answer names no login")
+    return login
+
+
+def marked(env: Mapping[str, str], endpoint: str, key: str, login: str) -> list[dict[str, object]]:
+    """Every comment on the pull request that carries this key's marker and is `login`'s, oldest first."""
+    root = f"{env.get('GITHUB_API_URL') or 'https://api.github.com'}/"
+    url: str | None = f"{endpoint}?per_page=100"
+    found = []
+    while url:
+        page, link = api(env, "GET", url)
+        if not isinstance(page, list):
+            raise ApiError("GET", 0, "the comment list is not a list")
+        for item in page:
+            user = item.get("user") if isinstance(item, dict) else None
+            if (
+                isinstance(user, dict)
+                and user.get("login") == login
+                and _run_of(item, key) is not None
+            ):
+                found.append(item)
+        url = next((m[1] for m in re.finditer(r'<([^>]+)>;\s*rel="next"', link)), None)
+        if url and not url.startswith(root):
+            # The token goes with every request: it is never sent outside the API.
+            raise ApiError("GET", 0, f"the next page is not under {root}")
+    return sorted(found, key=lambda c: int(str(c["id"])))
+
+
+def _run_of(comment: Mapping[str, object], key: str) -> int | None:
+    """The run number in this key's marker on the comment's first line; None without one."""
+    body = comment.get("body")
+    found = _MARKER.match(body) if isinstance(body, str) else None
+    return int(found[2]) if found and found[1] == key else None
+
+
 def post_comment(env: Mapping[str, str]) -> int:
-    """Comment on the pull request this run belongs to. Asked for and failed is a failed step."""
+    """Keep one comment per pull request and key up to date. Asked for and failed is a failed step."""
     try:
         event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         pull = event.get("pull_request")
         if pull is None:
             print("::notice title=askback::pr-comment is on, but this run is not for a pull request.")
             return 0
-        endpoint = f"repos/{env['GITHUB_REPOSITORY']}/issues/{int(pull['number'])}/comments"
-        body = Path(env["COMMENT_PATH"]).read_text(encoding="utf-8")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        repo = env["GITHUB_REPOSITORY"]
+        endpoint = f"repos/{repo}/issues/{int(pull['number'])}/comments"
+        key, run_number = comment_key(env), int(env["GITHUB_RUN_NUMBER"])
+        text = Path(env["COMMENT_PATH"]).read_text(encoding="utf-8")
+    except (InputError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"::error title=askback::Could not comment ({type(exc).__name__}: {_escape(str(exc))}).")
         return EXIT_ERROR
+    body = f"{MARKER.format(key=key, run=run_number)}\n{text}"
     try:
-        api(env, "POST", endpoint, {"body": body})
+        login = token_login(env)
+    except ApiError as exc:
+        # Without the author, a marked comment of someone else's could be edited.
+        return not_posted(
+            env,
+            f"Not posted: the token's identity could not be checked ({exc}), so this action's "
+            "own comment could not be told apart from someone else's.",
+        )
+    try:
+        mine = marked(env, endpoint, key, login)
+        if not mine:
+            api(env, "POST", endpoint, {"body": body})
+            deduplicate(env, repo, marked(env, endpoint, key, login), key)
+        elif (posted := _run_of(mine[0], key) or 0) > run_number:
+            print(
+                f"::notice title=askback::A newer result (run {posted}) is already posted; "
+                f"run {run_number} leaves it."
+            )
+        else:
+            api(env, "PATCH", f"repos/{repo}/issues/comments/{mine[0]['id']}", {"body": body})
     except ApiError as exc:
         print(f"::error title=askback::Could not comment ({_escape(str(exc))}). The job needs `pull-requests: write`.")
         return EXIT_ERROR
+    return 0
+
+
+def deduplicate(env: Mapping[str, str], repo: str, mine: list[dict[str, object]], key: str) -> None:
+    """After a create, two runs that both found nothing leave two comments: keep one.
+
+    The oldest is kept and given the newest run's body, so which comment is kept does not depend
+    on which run cleans up first.
+    """
+    if len(mine) < 2:
+        return
+    keep = mine[0]
+    newest = max(mine, key=lambda c: (_run_of(c, key) or 0, int(str(c["id"]))))
+    if newest["body"] != keep["body"]:
+        api(env, "PATCH", f"repos/{repo}/issues/comments/{keep['id']}", {"body": newest["body"]})
+    for extra in mine[1:]:
+        try:
+            api(env, "DELETE", f"repos/{repo}/issues/comments/{extra['id']}")
+        except ApiError as exc:
+            if exc.status != 404:  # 404: the other run deleted it first
+                raise
+
+
+def not_posted(env: Mapping[str, str], sentence: str) -> int:
+    """Say in the log and in the job summary that no comment was posted, and leave the job's result."""
+    line = f"{sentence} The verdict above is unchanged."
+    print(f"::warning title=askback: comment not posted::{_escape(line)}")
+    append(env, "GITHUB_STEP_SUMMARY", f"\n{line}\n")
     return 0
 
 

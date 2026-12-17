@@ -39,7 +39,8 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `baseline` | none | A baseline file; a regression against it is exit 2. |
 | `fail-on-unmeasured` | `false` | askback's `--fail-on-unmeasured`: exit 1 for a run that would pass with anything unmeasured. Needs askback 0.2.1 or later. |
 | `upload-sarif` | `false` | Needs `security-events: write`; fails on a pull request from a fork. |
-| `pr-comment` | `false` | A new comment on each run. Needs `pull-requests: write`; fails on a fork. |
+| `pr-comment` | `false` | One comment per pull request and `comment-key`, updated on each run. Needs `pull-requests: write`; fails on a fork. |
+| `comment-key` | a hash of workflow, job, `working-directory` and `config` | Keeps two askback steps' comments apart. A matrix must set it. |
 | `github-token` | `github.token` | For the comment. |
 | `working-directory` | `.` | Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder. |
 | `python-version` | `3.12` | For askback only; the job's Python is unchanged. |
@@ -47,6 +48,25 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 
 `ci` redaction does **not** promise that a reply excerpt is free of internal content, and the log of
 a public repository is public. Where the answer itself is sensitive, use `metrics_only`.
+
+## The pull request comment
+
+The comment starts with a hidden marker that carries `comment-key` and the run number. A run
+updates the marked comment posted by its own token's login, and never one posted by anyone else.
+If an older run finishes after a newer one, it leaves the newer result in place. A token whose
+login cannot be looked up (`GET /user` fails, as it does for a GitHub App's token) posts nothing,
+and the log and job summary say so: it could not tell its own comment from someone else's.
+`github.token` is recognised without the lookup. Comments from v2.2.0 and earlier carry no marker
+and are left alone.
+
+Two runs on one pull request at the same time can both create a comment. After a create, a run
+lists the comments again, keeps the oldest marked one with the newest run's result in it, and
+deletes the others. A `concurrency` group per pull request makes that rare:
+
+```yaml
+concurrency:
+  group: askback-${{ github.event.pull_request.number || github.ref }}
+```
 
 ## Outputs
 

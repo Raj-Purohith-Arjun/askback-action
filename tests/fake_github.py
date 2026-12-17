@@ -42,8 +42,10 @@ class State:
     delete_status: int | None = None
     #: Where `Link: rel="next"` points; None points at the fake itself.
     link_base: str | None = None
-    #: Comments per page when the request names none.
-    per_page: int = 30
+    #: The most comments on one page, whatever the request asks for (GitHub's own cap is 100).
+    per_page: int = 100
+    #: Comments another run creates at the moment this one creates: added, in order, before it.
+    concurrent: list[tuple[str, str]] = field(default_factory=list)
     requests: list[Request] = field(default_factory=list)
     next_id: int = 1000
 
@@ -102,7 +104,7 @@ class FakeGitHub:
                 if state.list_status is not None:
                     self._answer(state.list_status, {"message": "refused"})
                     return
-                size = int(query.get("per_page", [state.per_page])[0])
+                size = min(int(query.get("per_page", ["30"])[0]), state.per_page)
                 page = int(query.get("page", ["1"])[0])
                 rows = state.comments[(page - 1) * size : page * size]
                 headers = {}
@@ -119,6 +121,8 @@ class FakeGitHub:
                     self._answer(state.write_status, {"message": "refused"})
                 else:
                     login = state.user or "github-actions[bot]"
+                    for body, author in state.concurrent:
+                        state.add(body, author)
                     self._answer(201, state.add(state.requests[-1].body["body"], login))
 
             def do_PATCH(self) -> None:

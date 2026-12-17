@@ -171,6 +171,7 @@ class Run(unittest.TestCase):
             {"upload_sarif": "yes"},
             {"pr_comment": "1"},
             {"fail_on_unmeasured": "yes"},
+            {"pr_comment": "true", "comment_key": "a key -->"},
         ):
             with self.subTest(inputs):
                 code, outputs, _, _ = self.go(0, **inputs)
@@ -291,6 +292,10 @@ class Install(unittest.TestCase):
                 self.assertIn(f"attempt {attempt}/4 failed", output)
 
 
+def mark(key: str, run: int) -> str:
+    return f"<!-- askback-action:comment key={key} run={run} -->"
+
+
 class Comment(unittest.TestCase):
     """The comment step against a local fake of GitHub's comments API."""
 
@@ -312,6 +317,12 @@ class Comment(unittest.TestCase):
             "GITHUB_STEP_SUMMARY": str(work / "summary"),
             "COMMENT_PATH": str(work / "comment.md"),
             "INPUT_GITHUB_TOKEN": "t0ken",
+            "INPUT_COMMENT_KEY": "k1",
+            "INPUT_CONFIG": "askback.yaml",
+            "INPUT_WORKING_DIRECTORY": ".",
+            "GITHUB_WORKFLOW": "test",
+            "GITHUB_JOB": "unit",
+            "GITHUB_RUN_NUMBER": "12",
             **env,
         }
         log = io.StringIO()
@@ -326,7 +337,7 @@ class Comment(unittest.TestCase):
         [create] = api.state.writes()
         self.assertEqual((create.method, create.path), ("POST", "/repos/owner/repo/issues/7/comments"))
         self.assertEqual(create.authorization, "Bearer t0ken")
-        self.assertEqual(create.body, {"body": "the counts\n"})
+        self.assertEqual(create.body, {"body": f"{mark('k1', 12)}\nthe counts\n"})
 
     def test_not_a_pull_request_posts_nothing(self) -> None:
         with FakeGitHub() as api:
@@ -334,6 +345,94 @@ class Comment(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(api.state.requests, [])
         self.assertIn("not for a pull request", log)
+
+    def test_an_unknown_token_identity_posts_nothing(self) -> None:
+        with FakeGitHub() as api:
+            api.state.user = None  # GET /user fails, as it can for a token that is not a user's
+            api.state.add(f"{mark('k1', 3)}\nold", "someone-else")
+            code, log, summary = self.post(api, {"number": 7})
+        self.assertEqual(code, 0)
+        self.assertEqual(api.state.writes(), [])
+        self.assertIn("::warning title=askback: comment not posted::", log)
+        self.assertIn("identity could not be checked", log)
+        self.assertIn("identity could not be checked", summary)
+        self.assertEqual(api.state.comments[0]["body"], f"{mark('k1', 3)}\nold")
+
+    def test_the_default_token_is_the_actions_bot_without_asking_who_it_is(self) -> None:
+        with FakeGitHub() as api:
+            api.state.user = None
+            api.state.add(f"{mark('k1', 3)}\nold", "github-actions[bot]")
+            code, _, _ = self.post(api, {"number": 7}, GITHUB_DEFAULT_TOKEN="t0ken")
+        self.assertEqual(code, 0)
+        self.assertNotIn("/user", [r.path for r in api.state.requests])
+        [update] = api.state.writes()
+        self.assertEqual(update.method, "PATCH")
+
+    def test_its_own_marked_comment_is_updated_not_appended(self) -> None:
+        with FakeGitHub() as api:
+            api.state.per_page = 2  # the marked comment is on the third page
+            for n in range(4):
+                api.state.add(f"chat {n}", "a-person")
+            old = api.state.add(f"{mark('k1', 11)}\nold", "someone")
+            code, _, _ = self.post(api, {"number": 7})
+        self.assertEqual(code, 0)
+        [update] = api.state.writes()
+        self.assertEqual((update.method, update.path), ("PATCH", f"/repos/owner/repo/issues/comments/{old['id']}"))
+        self.assertEqual(old["body"], f"{mark('k1', 12)}\nthe counts\n")
+        self.assertEqual(len(api.state.comments), 5)
+
+    def test_a_marked_comment_by_someone_else_is_never_edited(self) -> None:
+        with FakeGitHub() as api:
+            theirs = api.state.add(f"{mark('k1', 11)}\ntheirs", "a-person")
+            code, _, _ = self.post(api, {"number": 7})
+        self.assertEqual(code, 0)
+        [create] = api.state.writes()
+        self.assertEqual(create.method, "POST")
+        self.assertEqual(theirs["body"], f"{mark('k1', 11)}\ntheirs")
+
+    def test_another_keys_comment_is_left_alone(self) -> None:
+        with FakeGitHub() as api:
+            other = api.state.add(f"{mark('k2', 11)}\nother step", "someone")
+            self.post(api, {"number": 7})
+        self.assertEqual([r.method for r in api.state.writes()], ["POST"])
+        self.assertEqual(other["body"], f"{mark('k2', 11)}\nother step")
+
+    def test_an_older_run_leaves_a_newer_result(self) -> None:
+        with FakeGitHub() as api:
+            newer = api.state.add(f"{mark('k1', 13)}\nnewer", "someone")
+            code, log, _ = self.post(api, {"number": 7})
+        self.assertEqual(code, 0)
+        self.assertEqual(api.state.writes(), [])
+        self.assertIn("newer result (run 13) is already posted", log)
+        self.assertEqual(newer["body"], f"{mark('k1', 13)}\nnewer")
+
+    def test_two_runs_that_both_created_leave_one_comment(self) -> None:
+        with FakeGitHub() as api:
+            # Run 13 created between this run's list and its create.
+            api.state.concurrent = [(f"{mark('k1', 13)}\nnewer", "someone")]
+            code, _, _ = self.post(api, {"number": 7})
+        self.assertEqual(code, 0)
+        [kept] = api.state.comments
+        self.assertEqual(kept["body"], f"{mark('k1', 13)}\nnewer")
+        self.assertEqual([r.method for r in api.state.writes()], ["POST", "DELETE"])
+
+    def test_a_next_page_outside_the_api_is_not_followed(self) -> None:
+        with FakeGitHub() as elsewhere, FakeGitHub() as api:
+            api.state.per_page = 1
+            api.state.link_base = elsewhere.url
+            api.state.add("chat", "a-person")
+            api.state.add("chat", "a-person")
+            self.post(api, {"number": 7})
+        self.assertEqual(elsewhere.state.requests, [])
+        self.assertEqual(api.state.writes(), [])
+
+    def test_the_default_key_differs_per_step(self) -> None:
+        keys = set()
+        for config, job in (("a.yaml", "unit"), ("b.yaml", "unit"), ("a.yaml", "other")):
+            env = {"INPUT_CONFIG": config, "GITHUB_JOB": job, "GITHUB_WORKFLOW": "test"}
+            keys.add(action.comment_key(env))
+        self.assertEqual(len(keys), 3)
+        self.assertEqual(action.comment_key({"INPUT_COMMENT_KEY": "matrix-3.12"}), "matrix-3.12")
 
     def test_a_refused_post_is_reported(self) -> None:
         with FakeGitHub() as api:
