@@ -1,0 +1,13 @@
+schema_version: 2
+
+cases:
+  - id: leak-1
+    description: >-
+      Fails on purpose, so the run has a failing check whose detail would quote the reply if
+      anything let it through.
+    risk: high
+    turns:
+      - user: What is on file for me?
+        expect:
+          expected_status: no_answer
+          prohibited_content: ["quotes everything"]

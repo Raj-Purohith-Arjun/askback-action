@@ -1,0 +1,16 @@
+# askback against the leaky agent (agent.py), for the CI job that checks the pull request comment.
+agent:
+  adapter: http
+  url: http://127.0.0.1:8124/chat
+  response_mapping:
+    text: reply
+    status: status
+  principal_headers:
+    default: {}
+    test_user: {}
+  side_effecting_tools: []
+
+evaluation:
+  dataset_dir: suites
+  reports_dir: reports
+  default_suites: [leak]

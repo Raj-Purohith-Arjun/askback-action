@@ -14,6 +14,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      pull-requests: write # test.yml's leak job asks for it; a called job cannot get more than this
 
   major-tag:
     needs: test

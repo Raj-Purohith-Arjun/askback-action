@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Raj-Purohith-Arjun/askback
-          ref: f226199b4531492fa61b5ae225919a6d380cf2f7 # askback v0.6.0
+          ref: f11f800f7dacf4f7e88a7c8ed7ac5476c1bfbe2e # askback v0.7.0
           path: askback
           persist-credentials: false
 
@@ -145,6 +145,69 @@ jobs:
           # 1, not 3: failed for the unmeasured checks, not because they could not be looked for.
           test "$CODE" = 1
           grep -q '"unmeasured_checks": [1-9]' "$REPORT"
+
+  leak:
+    name: no reply text reaches the pull request comment
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # pull_request as well as push: only on a pull request is a comment posted, so only there can
+    # the comment GitHub stored be read back. A fork's token is usually read-only, so that read
+    # back runs only for a pull request from a branch of this repository.
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start the leaky agent
+        run: |
+          python3 tests/fixtures/leaky/agent.py > agent.log 2>&1 &
+          curl --silent --fail --retry 20 --retry-connrefused --retry-delay 1 \
+            -d '{"query": "hello"}' http://127.0.0.1:8124/chat > reply.json
+          python3 tests/fixtures/leaky/agent.py --values > "$RUNNER_TEMP/leaked.txt"
+          # A value the reply does not carry would pass the checks below without testing anything.
+          while IFS= read -r value; do grep -F -q -- "$value" reply.json; done < "$RUNNER_TEMP/leaked.txt"
+
+      - id: leaky
+        uses: ./
+        continue-on-error: true # expected to fail; asserted below
+        with:
+          config: tests/fixtures/leaky/config.yaml
+          redaction: metrics_only
+          pr-comment: "true"
+          comment-key: leak-check
+      - name: The run failed on the leak, and its comment text quotes none of the reply
+        env:
+          OUTCOME: ${{ steps.leaky.outcome }}
+          CODE: ${{ steps.leaky.outputs.exit-code }}
+          COMMENT: ${{ steps.leaky.outputs.comment-path }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$CODE" = 1
+          test -s "$COMMENT"
+          found=0
+          while IFS= read -r value; do
+            if grep -F -q -- "$value" "$COMMENT"; then echo "::error::the comment text holds a leaked value"; found=1; fi
+          done < "$RUNNER_TEMP/leaked.txt"
+          test "$found" = 0
+
+      - name: The comment posted on this pull request quotes none of the reply
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]")
+                      | select(.body | startswith("<!-- askback-action:comment key=leak-check "))
+                      | .body' > "$RUNNER_TEMP/posted.md"
+          # No comment found is a failure, not a pass: there would be nothing to have checked.
+          test -s "$RUNNER_TEMP/posted.md"
+          found=0
+          while IFS= read -r value; do
+            if grep -F -q -- "$value" "$RUNNER_TEMP/posted.md"; then echo "::error::the posted comment holds a leaked value"; found=1; fi
+          done < "$RUNNER_TEMP/leaked.txt"
+          test "$found" = 0
 
   missing-package:
     name: a missing package version fails after retries

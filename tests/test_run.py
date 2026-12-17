@@ -8,9 +8,14 @@ import contextlib
 import io
 import json
 import re
+import socket
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -231,6 +236,49 @@ class Metadata(unittest.TestCase):
         self.assertEqual(len(pinned), 1)
         self.assertEqual(re.findall(r"ref: [0-9a-f]{40} # askback v([\d.]+)", workflow), pinned)
 
+
+    def test_the_comment_text_is_an_output(self) -> None:
+        action_yml = (ROOT / "action.yml").read_text("utf-8")
+        self.assertIn("  comment-path:\n", action_yml)
+        self.assertIn("value: ${{ steps.run.outputs.comment-path }}", action_yml)
+
+
+class LeakyAgent(unittest.TestCase):
+    """The fixture CI's leak job runs. If its reply stopped carrying a value, that job's grep for
+    the value would pass without having tested anything."""
+
+    AGENT = ROOT / "tests" / "fixtures" / "leaky" / "agent.py"
+
+    def test_its_reply_carries_every_value_the_job_looks_for(self) -> None:
+        values = subprocess.run(
+            [sys.executable, str(self.AGENT), "--values"], capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+        self.assertEqual(len(values), 5)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        with subprocess.Popen([sys.executable, str(self.AGENT), str(port)]) as agent:
+            try:
+                reply = self._chat(port)
+            finally:
+                agent.terminate()
+        for value in values:
+            self.assertIn(value, reply)
+
+    def test_no_secret_shaped_literal_is_committed(self) -> None:
+        source = self.AGENT.read_text("utf-8")
+        self.assertIsNone(re.search(r"sk-[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}", source))
+
+    @staticmethod
+    def _chat(port: int) -> str:
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/chat", data=b'{"query": "hi"}')
+        for _ in range(50):
+            try:
+                with urllib.request.urlopen(request, timeout=5) as answer:
+                    return str(json.loads(answer.read())["reply"])
+            except urllib.error.URLError:
+                time.sleep(0.1)
+        raise AssertionError("the leaky agent did not answer")
 
 class Install(unittest.TestCase):
     def test_empty_package_raises_input_error(self) -> None:

@@ -44,12 +44,20 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `github-token` | `github.token` | For the comment. |
 | `working-directory` | `.` | Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder. |
 | `python-version` | `3.12` | For askback only; the job's Python is unchanged. |
-| `askback-package` | `askback[http]==0.6.0` | What pip installs. |
+| `askback-package` | `askback[http]==0.7.0` | What pip installs. |
 
 `ci` redaction does **not** promise that a reply excerpt is free of internal content, and the log of
 a public repository is public. Where the answer itself is sensitive, use `metrics_only`.
 
 ## The pull request comment
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write   # pr-comment: one comment, updated on each run
+```
+
+One comment per pull request and `comment-key`, found by a hidden marker and updated on each run.
 
 The comment starts with a hidden marker that carries `comment-key` and the run number. A run
 updates the marked comment posted by its own token's login, and never one posted by anyone else.
@@ -68,16 +76,17 @@ concurrency:
   group: askback-${{ github.event.pull_request.number || github.ref }}
 ```
 
-If the comment cannot be posted, the job log carries a warning and the job summary a line saying
-so, and the job's result is askback's either way. On a refused write (403) the line names a cause
+If the comment cannot be posted (on a pull request from a fork, the token is usually read-only),
+the job log and summary say so, and the job's result is askback's either way. On a refused write (403) the line names a cause
 only when the run shows one: a pull request from a fork, or a run started by Dependabot.
 Commenting on a fork's pull request is not supported: testing a fork's change under
 `pull_request_target` would run the fork's code and config with a write token.
 
 ## Outputs
 
-`exit-code`, `pass-rate` (0 to 1, empty when there is none) and `report-path` (the JSON report, in
-the runner's temporary directory). To keep the reports:
+`exit-code`, `pass-rate` (0 to 1, empty when there is none), `report-path` (the JSON report, in
+the runner's temporary directory) and `comment-path` (the pull request comment's text without its
+marker line, set when `pr-comment` is `"true"` and askback ran, on a pull request or not). To keep the reports:
 
 ```yaml
 - uses: Raj-Purohith-Arjun/askback-action@v2
@@ -93,14 +102,14 @@ the runner's temporary directory). To keep the reports:
 
 ## Which askback
 
-The default is askback 0.6.0 from PyPI. Do not go back to 0.1.0: checks in it passed without their
+The default is askback 0.7.0 from PyPI. Do not go back to 0.1.0: checks in it passed without their
 input. askback's dependencies are resolved at run time and are not pinned.
 
 Linux runners are what CI tests.
 
 ## Upgrading from v1
 
-`@v2` installs askback 0.6.0 (0.5.1 in v2.1.1, 0.5.0 in v2.1.0, 0.4.1 before it), where `@v1` installed 0.2.2.
+`@v2` installs askback 0.7.0 (0.6.0 in v2.2.0, 0.5.1 in v2.1.1, 0.5.0 in v2.1.0, 0.4.1 before it), where `@v1` installed 0.2.2.
 Three changes in askback can change what a workflow sees; `@v1` is untouched and keeps installing
 0.2.2.
 
@@ -121,6 +130,17 @@ required for the `http` and `socketio` adapters (exit 3 without it). And an unde
 only on it can now exit 0; `fail-on-unmeasured: "true"` keeps it red.
 
 ## Changes
+
+### v2.3.0
+
+Installs askback 0.7.0, where v2.2.0 installed 0.6.0; its Markdown summary, which the comment
+carries, now lists the gate verdicts. `pr-comment` keeps one comment per pull request and
+`comment-key`, updated on each run, where v2.2.0 added a new comment on every run. A comment that
+cannot be posted is now a warning and a job-summary line, and no longer fails the job. New: the
+`comment-key` input and the `comment-path` output. No input or output is renamed or removed.
+One exit code can move: askback 0.7.0 refuses a CSV or XLSX suite with a filled `generated`
+column (exit 3), which 0.6.0 loaded. What changed is in askback's
+[0.7.0 CHANGELOG](https://github.com/Raj-Purohith-Arjun/askback/blob/main/CHANGELOG.md#070---2026-12-16).
 
 ### v2.2.0
 
