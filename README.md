@@ -39,7 +39,7 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `baseline` | none | A baseline file; a regression against it is exit 2. |
 | `fail-on-unmeasured` | `false` | askback's `--fail-on-unmeasured`: exit 1 for a run that would pass with anything unmeasured. Needs askback 0.2.1 or later. |
 | `upload-sarif` | `false` | Needs `security-events: write`; fails on a pull request from a fork. |
-| `pr-comment` | `false` | One comment per pull request and `comment-key`, updated on each run. Needs `pull-requests: write`; fails on a fork. |
+| `pr-comment` | `false` | One comment per pull request and `comment-key`, updated on each run. Needs `pull-requests: write`. Not posted on a fork's pull request when its token is read-only. |
 | `comment-key` | a hash of workflow, job, `working-directory` and `config` | Keeps two askback steps' comments apart. A matrix must set it. |
 | `github-token` | `github.token` | For the comment. |
 | `working-directory` | `.` | Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder. |
@@ -67,6 +67,12 @@ deletes the others. A `concurrency` group per pull request makes that rare:
 concurrency:
   group: askback-${{ github.event.pull_request.number || github.ref }}
 ```
+
+If the comment cannot be posted, the job log carries a warning and the job summary a line saying
+so, and the job's result is askback's either way. On a refused write (403) the line names a cause
+only when the run shows one: a pull request from a fork, or a run started by Dependabot.
+Commenting on a fork's pull request is not supported: testing a fork's change under
+`pull_request_target` would run the fork's code and config with a write token.
 
 ## Outputs
 

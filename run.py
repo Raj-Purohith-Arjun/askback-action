@@ -44,6 +44,16 @@ _MARKER = re.compile(r"<!-- askback-action:comment key=([A-Za-z0-9._-]+) run=(\d
 _KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")
 #: The login `github.token` posts as.
 ACTIONS_BOT = "github-actions[bot]"
+#: Why a write was refused with 403, said only when the event shows it.
+FORK = "Not posted: this pull request is from a fork, and a fork's token is read-only here."
+DEPENDABOT = (
+    "Not posted: a run started by Dependabot gets a read-only token unless the workflow's "
+    "`permissions` grant more."
+)
+FORBIDDEN = (
+    "Not posted: the token cannot write comments (403). A missing `pull-requests: write` is one "
+    "cause; it is not the only one."
+)
 
 
 class InputError(Exception):
@@ -416,7 +426,11 @@ def _run_of(comment: Mapping[str, object], key: str) -> int | None:
 
 
 def post_comment(env: Mapping[str, str]) -> int:
-    """Keep one comment per pull request and key up to date. Asked for and failed is a failed step."""
+    """Keep one comment per pull request and key up to date.
+
+    Exit 0 whatever happens: the job's result is askback's, and a comment that could not be posted
+    says so in a warning and in the job summary instead.
+    """
     try:
         event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         pull = event.get("pull_request")
@@ -428,8 +442,7 @@ def post_comment(env: Mapping[str, str]) -> int:
         key, run_number = comment_key(env), int(env["GITHUB_RUN_NUMBER"])
         text = Path(env["COMMENT_PATH"]).read_text(encoding="utf-8")
     except (InputError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        print(f"::error title=askback::Could not comment ({type(exc).__name__}: {_escape(str(exc))}).")
-        return EXIT_ERROR
+        return not_posted(env, f"Not posted: {type(exc).__name__}: {exc}.")
     body = f"{MARKER.format(key=key, run=run_number)}\n{text}"
     try:
         login = token_login(env)
@@ -440,10 +453,12 @@ def post_comment(env: Mapping[str, str]) -> int:
             f"Not posted: the token's identity could not be checked ({exc}), so this action's "
             "own comment could not be told apart from someone else's.",
         )
+    created = False
     try:
         mine = marked(env, endpoint, key, login)
         if not mine:
             api(env, "POST", endpoint, {"body": body})
+            created = True
             deduplicate(env, repo, marked(env, endpoint, key, login), key)
         elif (posted := _run_of(mine[0], key) or 0) > run_number:
             print(
@@ -452,10 +467,40 @@ def post_comment(env: Mapping[str, str]) -> int:
             )
         else:
             api(env, "PATCH", f"repos/{repo}/issues/comments/{mine[0]['id']}", {"body": body})
-    except ApiError as exc:
-        print(f"::error title=askback::Could not comment ({_escape(str(exc))}). The job needs `pull-requests: write`.")
-        return EXIT_ERROR
+    except (ApiError, ValueError, KeyError, TypeError) as exc:
+        if not isinstance(exc, ApiError):  # an answer not shaped as GitHub's
+            exc = ApiError("reading the answer", 0, f"{type(exc).__name__}: {exc}")
+        if created:
+            print(f"::warning title=askback: comment::{_escape(_cleanup(exc))}")
+            append(env, "GITHUB_STEP_SUMMARY", f"\n{_cleanup(exc)}\n")
+            return 0
+        return not_posted(env, refused(env, pull, exc))
     return 0
+
+
+def refused(env: Mapping[str, str], pull: Mapping[str, object], exc: ApiError) -> str:
+    """Why the comment was not posted, naming a cause only where the event shows it.
+
+    No cause is guessed before posting: a private repository can give a fork's workflow a token
+    that writes, so a fork is not proof of a read-only token.
+    """
+    if exc.status != 403 or exc.method not in {"POST", "PATCH", "DELETE"}:
+        return f"Not posted: {exc}."
+    head = pull.get("head")
+    head_repo = head.get("repo") if isinstance(head, dict) else None
+    # A deleted fork's pull request has `head.repo: null`: where it came from is not known.
+    if isinstance(head_repo, dict) and head_repo.get("full_name") not in {None, env.get("GITHUB_REPOSITORY")}:
+        return FORK
+    if env.get("GITHUB_ACTOR") == "dependabot[bot]":
+        return DEPENDABOT
+    return FORBIDDEN
+
+
+def _cleanup(exc: ApiError) -> str:
+    return (
+        f"Posted, but a duplicate comment could not be removed ({exc}). "
+        "The verdict above is unchanged."
+    )
 
 
 def deduplicate(env: Mapping[str, str], repo: str, mine: list[dict[str, object]], key: str) -> None:

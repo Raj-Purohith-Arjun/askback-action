@@ -104,7 +104,8 @@ runs:
       run: '"$PYTHON" -I "$ACTION_DIR/run.py" run'
 
     # `!cancelled()`: a failing run is the one whose findings are wanted. Neither step below can
-    # turn the job green again.
+    # turn the job green again. A comment that cannot be posted is a warning and the comment
+    # step still exits 0, so it does not turn the job red either.
     - if: ${{ !cancelled() && steps.run.outputs.sarif-path != '' }}
       uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:

@@ -292,6 +292,10 @@ class Install(unittest.TestCase):
                 self.assertIn(f"attempt {attempt}/4 failed", output)
 
 
+#: A pull request from a branch of the repository the run is in.
+SAME_REPO = {"number": 7, "head": {"repo": {"full_name": "owner/repo"}}}
+
+
 def mark(key: str, run: int) -> str:
     return f"<!-- askback-action:comment key={key} run={run} -->"
 
@@ -434,13 +438,66 @@ class Comment(unittest.TestCase):
         self.assertEqual(len(keys), 3)
         self.assertEqual(action.comment_key({"INPUT_COMMENT_KEY": "matrix-3.12"}), "matrix-3.12")
 
-    def test_a_refused_post_is_reported(self) -> None:
+    def refused(self, pull: dict[str, object], status: int = 403, **env: str) -> tuple[str, FakeGitHub]:
+        """Run the step with every write refused; return the job summary after asserting it was tried."""
         with FakeGitHub() as api:
-            api.state.write_status = 403
-            code, log, _ = self.post(api, {"number": 7})
-        self.assertEqual(code, 3)
-        self.assertEqual(len(api.state.writes()), 1)
-        self.assertIn("::error title=askback::Could not comment", log)
+            api.state.write_status = status
+            code, log, summary = self.post(api, pull, **env)
+        self.assertEqual(code, 0)
+        self.assertEqual([r.method for r in api.state.writes()], ["POST"])  # it was attempted
+        self.assertIn("::warning title=askback: comment not posted::", log)
+        self.assertIn("The verdict above is unchanged.", summary)
+        return summary, api
+
+    def assert_only(self, summary: str, sentence: str | None) -> None:
+        for each in (action.FORK, action.DEPENDABOT, action.FORBIDDEN):
+            (self.assertIn if each == sentence else self.assertNotIn)(each, summary)
+
+    def test_a_refused_post_from_a_fork_names_the_fork(self) -> None:
+        pull = {"number": 7, "head": {"repo": {"full_name": "someone/repo"}}}
+        self.assert_only(self.refused(pull)[0], action.FORK)
+
+    def test_a_refused_post_started_by_dependabot_names_dependabot(self) -> None:
+        summary, _ = self.refused(SAME_REPO, GITHUB_ACTOR="dependabot[bot]")
+        self.assert_only(summary, action.DEPENDABOT)
+
+    def test_a_refused_post_with_no_known_cause_guesses_none(self) -> None:
+        self.assert_only(self.refused(SAME_REPO, GITHUB_ACTOR="a-person")[0], action.FORBIDDEN)
+
+    def test_a_deleted_fork_is_not_called_a_fork(self) -> None:
+        # GitHub sends `head.repo: null` once the fork is deleted: where it came from is unknown.
+        pull = {"number": 7, "head": {"repo": None}}
+        self.assert_only(self.refused(pull)[0], action.FORBIDDEN)
+
+    def test_another_failed_post_names_its_status_and_no_cause(self) -> None:
+        summary, _ = self.refused(SAME_REPO, status=500)
+        self.assertIn("answered 500", summary)
+        self.assert_only(summary, None)
+
+    def test_an_unreachable_api_is_not_posted_and_exit_zero(self) -> None:
+        with FakeGitHub() as api:
+            pass  # stopped: nothing listens at api.url any more
+        code, log, summary = self.post(api, SAME_REPO, GITHUB_DEFAULT_TOKEN="t0ken")
+        self.assertEqual(code, 0)
+        self.assertIn("::warning title=askback: comment not posted::Not posted: GET failed", log)
+        self.assertIn("The verdict above is unchanged.", summary)
+
+    def test_an_answer_not_shaped_as_githubs_is_not_posted_and_exit_zero(self) -> None:
+        with FakeGitHub() as api:
+            api.state.comments.append({"body": f"{mark('k1', 11)}\nno id", "user": {"login": "someone"}})
+            code, log, _ = self.post(api, SAME_REPO)
+        self.assertEqual(code, 0)
+        self.assertEqual(api.state.writes(), [])
+        self.assertIn("::warning title=askback: comment not posted::Not posted: reading the answer", log)
+
+    def test_a_failed_cleanup_after_a_create_does_not_say_not_posted(self) -> None:
+        with FakeGitHub() as api:
+            api.state.concurrent = [(f"{mark('k1', 11)}\nolder", "someone")]
+            api.state.delete_status = 403
+            code, log, summary = self.post(api, SAME_REPO)
+        self.assertEqual(code, 0)
+        self.assertNotIn("Not posted", log + summary)
+        self.assertIn("Posted, but", summary)
 
 
 if __name__ == "__main__":
