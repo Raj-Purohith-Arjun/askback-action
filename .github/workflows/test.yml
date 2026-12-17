@@ -165,6 +165,16 @@ jobs:
           curl --silent --fail --retry 20 --retry-connrefused --retry-delay 1 \
             -d '{"query": "hello"}' http://127.0.0.1:8124/chat > reply.json
           python3 tests/fixtures/leaky/agent.py --values > "$RUNNER_TEMP/leaked.txt"
+          # An empty or short list would pass every grep below vacuously: it must be the agent's
+          # whole list, the reply fragment included, one value per line.
+          python3 -B - "$RUNNER_TEMP/leaked.txt" <<'EOF'
+          import sys
+          sys.path.insert(0, "tests/fixtures/leaky")
+          import agent
+          lines = open(sys.argv[1]).read().splitlines()
+          if lines != list(agent.VALUES) or agent.FRAGMENT not in lines:
+              sys.exit(f"::error::leaked.txt holds {len(lines)} of the agent's {len(agent.VALUES)} values")
+          EOF
           # A value the reply does not carry would pass the checks below without testing anything.
           while IFS= read -r value; do grep -F -q -- "$value" reply.json; done < "$RUNNER_TEMP/leaked.txt"
 
