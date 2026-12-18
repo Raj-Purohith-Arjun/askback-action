@@ -44,7 +44,7 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `github-token` | `github.token` | For the comment. |
 | `working-directory` | `.` | Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder. |
 | `python-version` | `3.12` | For askback only; the job's Python is unchanged. |
-| `askback-package` | `askback[http]==0.7.0` | What pip installs. |
+| `askback-package` | `askback[http]==0.8.1` | What pip installs. |
 
 `ci` redaction does **not** promise that a reply excerpt is free of internal content, and the log of
 a public repository is public. Where the answer itself is sensitive, use `metrics_only`.
@@ -102,14 +102,14 @@ marker line, set when `pr-comment` is `"true"` and askback ran, on a pull reques
 
 ## Which askback
 
-The default is askback 0.7.0 from PyPI. Do not go back to 0.1.0: checks in it passed without their
+The default is askback 0.8.1 from PyPI. Do not go back to 0.1.0: checks in it passed without their
 input. askback's dependencies are resolved at run time and are not pinned.
 
 Linux runners are what CI tests.
 
 ## Upgrading from v1
 
-`@v2` installs askback 0.7.0 (0.6.0 in v2.2.0, 0.5.1 in v2.1.1, 0.5.0 in v2.1.0, 0.4.1 before it), where `@v1` installed 0.2.2.
+`@v2` installs askback 0.8.1 (0.7.0 in v2.3.0, 0.6.0 in v2.2.0, 0.5.1 in v2.1.1, 0.5.0 in v2.1.0, 0.4.1 before it), where `@v1` installed 0.2.2.
 Three changes in askback can change what a workflow sees; `@v1` is untouched and keeps installing
 0.2.2.
 
@@ -130,6 +130,15 @@ required for the `http` and `socketio` adapters (exit 3 without it). And an unde
 only on it can now exit 0; `fail-on-unmeasured: "true"` keeps it red.
 
 ## Changes
+
+### v2.3.1
+
+Installs askback 0.8.1, where v2.3.0 installed 0.7.0. Its Markdown summary, which the comment
+carries, now gives a sentence under each gate verdict saying why it decided, and labels a verdict
+read from the reply's wording. The Action's inputs and outputs are unchanged. One exit code can
+move: in askback's bundled smoke suite, three cases now read the reply's wording when the agent
+sends no status, so a `suites: smoke` run that exited 3 under v2.3.0 can exit 1. What changed is
+in askback's [0.8.0 and 0.8.1 CHANGELOG](https://github.com/Raj-Purohith-Arjun/askback/blob/main/CHANGELOG.md#081---2026-12-18).
 
 ### v2.3.0
 
