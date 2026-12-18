@@ -161,8 +161,14 @@ def render_summary(code: int, counts: Mapping[str, object] | None, notes: list[s
         return "\n".join(lines) + "\n"
     if counts["checks_run"] == 0:
         lines += ["**This run measured nothing: no check ran.**", ""]
-    if counts["selection"]:
-        lines += ["**Partial run:** only a selection of the suites was graded.", ""]
+    # What was asked for, as the report records it. Whether the config holds other suites is not
+    # recorded, so nothing is said about them.
+    selection = counts["selection"]
+    if isinstance(selection, dict):
+        for key, values in selection.items():
+            if isinstance(values, list) and values:
+                names = ", ".join(f"`{str(v).replace('`', '')}`" for v in values)
+                lines += [f"**{str(key).capitalize()} graded:** {names}.", ""]
     if counts["incomplete"]:
         lines += ["**Incomplete run:** it stopped early and has no pass rate.", ""]
     lines += [

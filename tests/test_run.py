@@ -164,6 +164,26 @@ class Run(unittest.TestCase):
                 self.assertEqual((code, outputs["pass-rate"]), (3, ""))
                 self.assertIn("nothing is known to have been measured", summary)
 
+    def test_a_selection_names_what_was_requested_and_nothing_else(self) -> None:
+        data = json.loads(report())
+        data["selection"] = {"suites": ["smoke"]}
+        summary = self.go(0, body=json.dumps(data))[2]
+        self.assertIn("**Suites graded:** `smoke`.", summary)
+        self.assertNotIn("Partial run", summary)
+        data["selection"] = {"suites": ["a", "b"], "tags": ["fast"]}
+        summary = self.go(0, body=json.dumps(data))[2]
+        self.assertIn("**Suites graded:** `a`, `b`.", summary)
+        self.assertIn("**Tags graded:** `fast`.", summary)
+
+    def test_a_run_with_no_recorded_selection_names_none(self) -> None:
+        for selection in (None, {}):
+            with self.subTest(selection):
+                data = json.loads(report())
+                if selection is not None:
+                    data["selection"] = selection
+                summary = self.go(0, body=json.dumps(data))[2]
+                self.assertNotIn("graded:**", summary)
+
     def test_an_incomplete_run_has_no_pass_rate(self) -> None:
         self.assertEqual(self.go(3, body=report(incomplete=True))[1]["pass-rate"], "")
 

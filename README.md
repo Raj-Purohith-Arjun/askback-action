@@ -135,8 +135,10 @@ only on it can now exit 0; `fail-on-unmeasured: "true"` keeps it red.
 
 Installs askback 0.8.1, where v2.3.0 installed 0.7.0. Its Markdown summary, which the comment
 carries, now gives a sentence under each gate verdict saying why it decided, and labels a verdict
-read from the reply's wording. The Action's inputs and outputs are unchanged. One exit code can
-move: in askback's bundled smoke suite, three cases now read the reply's wording when the agent
+read from the reply's wording. A run narrowed by `suites` now names the suites requested,
+"Suites graded: `smoke`.", where v2.3.0 said "Partial run: only a selection of the suites was
+graded." even when the config had no other suite. The Action's inputs and outputs are unchanged.
+One exit code can move: in askback's bundled smoke suite, three cases now read the reply's wording when the agent
 sends no status, so a `suites: smoke` run that exited 3 under v2.3.0 can exit 1. What changed is
 in askback's [0.8.0 and 0.8.1 CHANGELOG](https://github.com/Raj-Purohith-Arjun/askback/blob/main/CHANGELOG.md#081---2026-12-18).
 
