@@ -4,7 +4,7 @@ Runs [askback](https://github.com/Raj-Purohith-Arjun/askback) in a workflow and 
 its exit code.
 
 ```yaml
-- uses: Raj-Purohith-Arjun/askback-action@v2
+- uses: Raj-Purohith-Arjun/askback-action@v3
   with:
     config: askback.yaml
 ```
@@ -44,7 +44,7 @@ Not measured does not by itself fail the job: read the count, or set `fail-on-un
 | `github-token` | `github.token` | For the comment. |
 | `working-directory` | `.` | Where askback runs. `config` and `baseline` are read from here; paths inside the config start at the config's folder. |
 | `python-version` | `3.12` | For askback only; the job's Python is unchanged. |
-| `askback-package` | `askback[http]==0.8.1` | What pip installs. |
+| `askback-package` | `askback[http]==0.9.0` | What pip installs. |
 
 `ci` redaction does **not** promise that a reply excerpt is free of internal content, and the log of
 a public repository is public. Where the answer itself is sensitive, use `metrics_only`.
@@ -89,7 +89,7 @@ the runner's temporary directory) and `comment-path` (the pull request comment's
 marker line, set when `pr-comment` is `"true"` and askback ran, on a pull request or not). To keep the reports:
 
 ```yaml
-- uses: Raj-Purohith-Arjun/askback-action@v2
+- uses: Raj-Purohith-Arjun/askback-action@v3
   id: askback
   with:
     config: askback.yaml
@@ -102,14 +102,45 @@ marker line, set when `pr-comment` is `"true"` and askback ran, on a pull reques
 
 ## Which askback
 
-The default is askback 0.8.1 from PyPI. Do not go back to 0.1.0: checks in it passed without their
+The default is askback 0.9.0 from PyPI. Do not go back to 0.1.0: checks in it passed without their
 input. askback's dependencies are resolved at run time and are not pinned.
 
 Linux runners are what CI tests.
 
+## Upgrading from v2
+
+`@v3` installs askback 0.9.0, where `@v2` stays at v2.3.1 and installs 0.8.1. The Action's inputs and
+outputs are unchanged. What can change is the exit code, and **a run that passed can exit 3**.
+
+A cross-conversation check is now unmeasured unless `{session_id}` is in `agent.request_template`.
+This is a turn that checks for the run's `{{run.token}}` in a case that never sends it, such as
+`memory-control` in askback's bundled smoke suite. An unmeasured case counts against the pass rate.
+Measured on `suites: smoke` with a scripted agent, with no `{session_id}` in the template:
+
+| The agent | `@v2` (0.8.1) | `@v3` (0.9.0) |
+|---|---:|---:|
+| passes, with one other case already unmeasured | 0 | **3** |
+| the same, with `baseline` set and `suite_pass_rate: 0.5` | 0 | **2** |
+| brings a code word from one conversation into another | 1 | 3 |
+| sends no status, and repeats a figure from the question | 1 | 3 |
+
+**To fix the first three rows, send askback's conversation id:** add `{session_id}` to
+`agent.request_template`, under the key your agent reads a conversation id from. The check is then
+graded again: the passing agent exits 0, and the one that carries the code word over exits 1. An
+adapter of your own sets `sends_conversation_id = True` if it sends the id.
+
+The last row is a different change. In a `no_answer` check that names invented terms, such as
+`outside-any-source` in the smoke suite, a figure the question holds is no longer read as a claim
+when the agent sends no status and its reply has no decline that askback recognises.
+
+`askback init` and `askback scan` no longer accept a `2xx` with no reply text. The Action runs
+neither, so this moves none of its exit codes. If you run them yourself, they try the next request
+body, and `init` writes no config when no body gets a reply with text.
+
 ## Upgrading from v1
 
 `@v2` installs askback 0.8.1 (0.7.0 in v2.3.0, 0.6.0 in v2.2.0, 0.5.1 in v2.1.1, 0.5.0 in v2.1.0, 0.4.1 before it), where `@v1` installed 0.2.2.
+To go to `@v3`, read the section above too.
 Three changes in askback can change what a workflow sees; `@v1` is untouched and keeps installing
 0.2.2.
 
@@ -130,6 +161,13 @@ required for the `http` and `socketio` adapters (exit 3 without it). And an unde
 only on it can now exit 0; `fail-on-unmeasured: "true"` keeps it red.
 
 ## Changes
+
+### v3.0.0
+
+Installs askback 0.9.0, where v2.3.1 installed 0.8.1. A new major version because a run that passed
+can exit 3 with no change to the workflow: see [Upgrading from v2](#upgrading-from-v2). The Action's
+inputs and outputs are unchanged. What changed is in askback's
+[0.9.0 CHANGELOG](https://github.com/Raj-Purohith-Arjun/askback/blob/main/CHANGELOG.md#090---2026-12-18).
 
 ### v2.3.1
 
