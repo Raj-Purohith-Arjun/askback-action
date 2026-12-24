@@ -35,7 +35,8 @@ inputs:
     default: "false"
   pr-comment:
     description: >-
-      "true" comments the counts and the names of failing critical checks on the pull request.
+      "true" comments the counts and the names of failing critical and unmeasured checks on the
+      pull request.
       One comment per pull request and `comment-key`, updated on each run. Needs
       `pull-requests: write`.
     default: "false"
@@ -57,17 +58,20 @@ inputs:
   askback-package:
     description: >-
       What pip installs, from PyPI. Add the extra your adapter needs here, for example
-      `askback[socketio]==0.11.0`.
-    default: "askback[http]==0.11.0"
+      `askback[socketio]==0.14.0`.
+    default: "askback[http]==0.14.0"
 
 outputs:
   exit-code:
     description: >-
       0 passed, 1 a gate failed, 2 regression against the baseline,
-      3 could not be judged.
+      3 could not be judged: neither a pass nor a plain failure.
     value: ${{ steps.run.outputs.exit-code }}
   pass-rate:
-    description: Share of cases that passed, 0 to 1. Empty when there is none to state. Not a verdict.
+    description: >-
+      Share of cases that passed, 0 to 1. Empty when there is none to state, and always on exit 3:
+      that run was not judged, and a rate would read as a pass. Not a verdict: it can be above the
+      required rate on a run that exits 1 or 2.
     value: ${{ steps.run.outputs.pass-rate }}
   report-path:
     description: Absolute path of the JSON report. Empty when none was written.

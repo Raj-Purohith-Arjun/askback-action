@@ -134,6 +134,42 @@ class Run(unittest.TestCase):
         self.assertIn("| **Checks not measured** | **7** |", summary)
         self.assertIn("::warning title=askback: not measured::7 check(s)", log)
 
+    def test_exit_three_reads_as_neither_a_pass_nor_a_plain_failure(self) -> None:
+        for exit_code in (0, 1, 2, 3):
+            with self.subTest(exit_code):
+                _, outputs, summary, log = self.go(exit_code)
+                self.assertEqual(outputs["exit-code"], str(exit_code))
+                said = action.NOT_JUDGED in summary, action.NOT_JUDGED in log
+                self.assertEqual(said, (exit_code == 3, exit_code == 3))
+
+    def test_a_run_that_was_not_judged_states_no_pass_rate(self) -> None:
+        for exit_code, rate in ((0, "0.75"), (1, "0.75"), (2, "0.75"), (3, "")):
+            with self.subTest(exit_code):
+                _, outputs, _, _ = self.go(exit_code)
+                self.assertEqual(outputs["pass-rate"], rate)
+                self.assertTrue(outputs["report-path"])
+
+    def test_the_comment_of_a_run_that_was_not_judged_says_so(self) -> None:
+        _, outputs, _, _ = self.go(3, pr_comment="true")
+        self.assertIn(action.NOT_JUDGED, Path(outputs["comment-path"]).read_text("utf-8"))
+
+    def test_declared_and_ambient_unmeasured_checks_are_shown(self) -> None:
+        data = json.loads(report(unmeasured=7))
+        data["summary"].update(declared_unmeasured_checks=2, ambient_unmeasured_checks=5)
+        _, _, summary, log = self.go(0, body=json.dumps(data))
+        self.assertIn("| of which declared | 2 |\n| of which ambient | 5 |", summary)
+        self.assertIn("7 check(s) (2 declared, 5 ambient) and", log)
+
+    def test_a_split_the_report_does_not_record_is_not_shown_as_zero(self) -> None:
+        for keys in ({}, {"declared_unmeasured_checks": 7}, {"ambient_unmeasured_checks": 7}):
+            with self.subTest(keys):
+                data = json.loads(report(unmeasured=7))
+                data["summary"].update(keys)
+                _, _, summary, log = self.go(0, body=json.dumps(data))
+                self.assertNotIn("of which", summary)
+                self.assertNotIn("declared", log)
+                self.assertIn("| **Checks not measured** | **7** |", summary)
+
     def test_a_run_that_measured_nothing_says_so(self) -> None:
         _, _, summary, log = self.go(0, body=report(checks=0))
         self.assertIn("This run measured nothing", summary)

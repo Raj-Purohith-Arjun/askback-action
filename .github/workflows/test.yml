@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Raj-Purohith-Arjun/askback
-          ref: 73d29ca12996eaf24ea0b6fc20c9b64c06697355 # askback v0.11.0
+          ref: a18011b7bab8d8783be6d1cbe2bfeb49907a5359 # askback v0.14.0
           path: askback
           persist-credentials: false
 

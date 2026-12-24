@@ -34,6 +34,8 @@ FORMATS = ("json", "html", "xlsx", "md", "junit", "sarif")
 #: `full` is absent on purpose. askback refuses it only while `CI` is set; this does not depend on that.
 REDACTION = ("ci", "metrics_only")
 STEM = "askback"
+#: Said wherever exit 3 is, so it is read as neither of the other two.
+NOT_JUDGED = "Not judged: exit 3 is not a pass, and not a plain failure of the agent."
 #: GitHub drops a job summary over 1 MiB whole.
 _MAX_GATE_TEXT = 100_000
 _MAX_COMMENT = 60_000
@@ -125,6 +127,9 @@ def read_counts(path: Path) -> dict[str, object] | None:
             "pass_rate": float(summary["pass_rate"]),
             "critical": int(summary["critical_failures"]),
             "unmeasured_checks": int(summary["unmeasured_checks"]),
+            # askback 0.14.0 writes both or neither. None is "not recorded", never 0.
+            "declared_unmeasured": _optional_count(summary, "declared_unmeasured_checks"),
+            "ambient_unmeasured": _optional_count(summary, "ambient_unmeasured_checks"),
             # askback writes this one only when it is above zero.
             "unmeasured_cases": int(summary.get("unmeasured", 0)),
             "unmeasured_samples": sum(
@@ -139,6 +144,16 @@ def read_counts(path: Path) -> dict[str, object] | None:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"::error::Cannot read the report ({type(exc).__name__}: {exc}).")
         return None
+
+
+def _optional_count(summary: Mapping[str, object], key: str) -> int | None:
+    return int(summary[key]) if key in summary else None
+
+
+def _split(counts: Mapping[str, object]) -> tuple[object, object] | None:
+    """The declared and ambient unmeasured checks, only when the report records both."""
+    split = counts["declared_unmeasured"], counts["ambient_unmeasured"]
+    return None if None in split else split
 
 
 def _skipped(result: Mapping[str, object]) -> bool:
@@ -156,6 +171,9 @@ def _skipped(result: Mapping[str, object]) -> bool:
 def render_summary(code: int, counts: Mapping[str, object] | None, notes: list[str]) -> str:
     lines = [f"## askback: {MEANING.get(code, 'failed unexpectedly')} (exit {code})", ""]
     lines += [f"**{note}**\n" for note in notes]
+    if code == EXIT_ERROR:
+        # The job is red as it is for a failed gate, and the counts below can look like a pass.
+        lines += [f"**{NOT_JUDGED}**", ""]
     if counts is None:
         lines += ["No report could be read, so **nothing is known to have been measured**."]
         return "\n".join(lines) + "\n"
@@ -171,11 +189,16 @@ def render_summary(code: int, counts: Mapping[str, object] | None, notes: list[s
                 lines += [f"**{str(key).capitalize()} graded:** {names}.", ""]
     if counts["incomplete"]:
         lines += ["**Incomplete run:** it stopped early and has no pass rate.", ""]
+    split = _split(counts)
+    declared_and_ambient = (
+        [f"| of which declared | {split[0]} |", f"| of which ambient | {split[1]} |"] if split else []
+    )
     lines += [
         "| Measured | |",
         "|---|---:|",
         f"| Checks that ran | {counts['checks_run']} |",
         f"| **Checks not measured** | **{counts['unmeasured_checks']}** |",
+        *declared_and_ambient,
         f"| **Cases not measured** | **{counts['unmeasured_cases']}** |",
         f"| Samples not measured | {counts['unmeasured_samples']} |",
         f"| Cases passed | {counts['passed']} of {counts['total']} |",
@@ -183,6 +206,10 @@ def render_summary(code: int, counts: Mapping[str, object] | None, notes: list[s
         "",
         "Not measured is neither passed nor failed. A passing case can hold unmeasured checks.",
     ]
+    if split:
+        lines += [
+            "Declared: the case or config asked for the check. Ambient: it runs unasked."
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -288,7 +315,8 @@ def run(env: Mapping[str, str], executable: list[str] | None = None) -> int:
         if code == EXIT_OK and (missing or counts is None):
             notes.append("askback exited 0 without a complete report, so the run cannot pass.")
             code = EXIT_ERROR
-        if counts is not None and not counts["incomplete"] and counts["total"]:
+        # None on exit 3: a rate above the required one, beside a run not judged, reads as a pass.
+        if code != EXIT_ERROR and counts is not None and not counts["incomplete"] and counts["total"]:
             outputs["pass-rate"] = str(counts["pass_rate"])
         if report_file(reports, "md").is_file():
             markdown = report_file(reports, "md").read_text(encoding="utf-8")
@@ -314,13 +342,18 @@ def run(env: Mapping[str, str], executable: list[str] | None = None) -> int:
     if counts is None:
         print("::warning title=askback::Nothing is known to have been measured.")
     elif counts["checks_run"] == 0 or counts["unmeasured_checks"] or counts["unmeasured_cases"]:
+        split = _split(counts)
+        kinds = f" ({split[0]} declared, {split[1]} ambient)" if split else ""
         print(
-            f"::warning title=askback: not measured::{counts['unmeasured_checks']} check(s) and "
+            f"::warning title=askback: not measured::{counts['unmeasured_checks']} check(s){kinds} and "
             f"{counts['unmeasured_cases']} case(s) were not measured; "
             f"{counts['checks_run']} check(s) ran."
         )
     if code != EXIT_OK:
-        print(f"::error title=askback exit {code}::{MEANING.get(code, 'askback failed unexpectedly')}.")
+        meaning = f"{MEANING.get(code, 'askback failed unexpectedly')}."
+        if code == EXIT_ERROR:
+            meaning = f"{meaning} {NOT_JUDGED}"
+        print(f"::error title=askback exit {code}::{meaning}")
     return code
 
 
